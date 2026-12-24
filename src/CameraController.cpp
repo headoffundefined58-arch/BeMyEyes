@@ -88,6 +88,12 @@ namespace BME
 			return nullptr;
 		}
 
+		template <typename T, std::size_t N>
+		constexpr std::size_t ArrayCount(const T (&)[N]) noexcept
+		{
+			return N;
+		}
+
 		const char* const kHeadNames[] = {
 			"NPC Head [Head]",
 			"NPC Head",
@@ -357,9 +363,9 @@ namespace BME
 		};
 
 		if (settings_.showBody) {
-			applyHide(head_, kHeadNames, std::size(head_), settings_.hideHead);
-			applyHide(leftArm_, kLeftArmNames, std::size(kLeftArmNames), settings_.hideThirdPersonArms);
-			applyHide(rightArm_, kRightArmNames, std::size(kRightArmNames), settings_.hideThirdPersonArms);
+			applyHide(head_, kHeadNames, ArrayCount(kHeadNames), settings_.hideHead);
+			applyHide(leftArm_, kLeftArmNames, ArrayCount(kLeftArmNames), settings_.hideThirdPersonArms);
+			applyHide(rightArm_, kRightArmNames, ArrayCount(kRightArmNames), settings_.hideThirdPersonArms);
 		}
 	}
 
