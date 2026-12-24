@@ -1,0 +1,115 @@
+# Be My Eyes - SKSE plugin cloud build
+#
+# One self-contained DLL for Skyrim SE + AE (x64), built from CommonLibSSE-NG
+# v3.6.0 (pinned submodule) with static spdlog/fmt (x64-windows-static-md).
+# Output is published to the fixed release tag "bemeyes-latest" for download.
+
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  PROJECT_TARGET: BeMyEyes
+  DIST: dist
+  BUILD_DIR: build
+  # Verified against the target machine's versionlib-1-6-1170-0.bin ID set.
+  CLIB_REF: v3.6.0
+  VCPKG_TRIPLET: x64-windows-static-md
+
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive, fetch-depth: 0 }
+
+      - name: Record CommonLibSSE-NG version and verify pin
+        shell: bash
+        run: |
+          CLIB_DIR=external/CommonLibSSE-NG
+          cm=$(cat "$CLIB_DIR/CMakeLists.txt")
+          body=$(printf '%s' "$cm" | tr '\n' ' ' | sed -n 's/.*project[[:space:]]*(\([^)]*\)).*/\1/p')
+          ver=$(printf '%s' "$body" | sed -n 's/.*VERSION[[:space:]]*\([0-9][0-9.]*\).*/\1/p')
+          if [ -z "$ver" ]; then
+            echo "::error::Cannot read VERSION from $CLIB_DIR project() block"; exit 1
+          fi
+          sha=$(git -C "$CLIB_DIR" rev-parse HEAD)
+          expected="${CLIB_REF#v}"
+          if [ "$ver" != "$expected" ]; then
+            echo "::error::CommonLibSSE-NG VERSION '$ver' != pinned '$expected' ($CLIB_REF)"; exit 1
+          fi
+          echo "### Build inputs" >> $GITHUB_STEP_SUMMARY
+          echo "- CommonLibSSE-NG version: $ver (commit $sha)" >> $GITHUB_STEP_SUMMARY
+          echo "- Pin: $CLIB_REF" >> $GITHUB_STEP_SUMMARY
+
+      - name: Remove conflicting proxy variables (MSBuild env dictionary is case-insensitive)
+        shell: pwsh
+        run: |
+          foreach ($n in 'HTTP_PROXY','http_proxy','HTTPS_PROXY','https_proxy','ALL_PROXY','all_proxy') {
+            if (Test-Path "env:$n") { Remove-Item "env:$n" }
+          }
+
+      - name: Install static dependencies (vcpkg)
+        shell: bash
+        run: |
+          "$VCPKG_INSTALLATION_ROOT/vcpkg.exe" install \
+            spdlog:${{ env.VCPKG_TRIPLET }} rapidcsv:${{ env.VCPKG_TRIPLET }} \
+            --triplet ${{ env.VCPKG_TRIPLET }}
+
+      - name: Configure
+        run: >
+          cmake -B ${{ env.BUILD_DIR }} -S .
+          -A x64
+          -DCMAKE_TOOLCHAIN_FILE="$VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
+          -DVCPKG_TARGET_TRIPLET=${{ env.VCPKG_TRIPLET }}
+          -DENABLE_SKYRIM_SE=ON -DENABLE_SKYRIM_AE=ON -DENABLE_SKYRIM_VR=OFF
+          -DBUILD_TESTS=OFF
+
+      - name: Build
+        run: cmake --build ${{ env.BUILD_DIR }} --config Release --parallel
+
+      - name: Collect artifacts into dist/SKSE/Plugins
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "$env:DIST/SKSE/Plugins" | Out-Null
+          $dll = Get-ChildItem -Recurse -Filter "$env:PROJECT_TARGET.dll" -Path $env:BUILD_DIR | Select-Object -First 1
+          if (-not $dll) {
+            Write-Error "Build succeeded but $env:PROJECT_TARGET.dll was not found"
+            Get-ChildItem -Recurse -Include *.dll -Path $env:BUILD_DIR | Select-Object FullName
+            exit 1
+          }
+          Copy-Item $dll.FullName "$env:DIST/SKSE/Plugins/"
+          $pdb = Get-ChildItem -Recurse -Filter "$env:PROJECT_TARGET.pdb" -Path $env:BUILD_DIR | Select-Object -First 1
+          if ($pdb) { Copy-Item $pdb.FullName "$env:DIST/SKSE/Plugins/" }
+          if (Test-Path "config/$env:PROJECT_TARGET.ini") { Copy-Item "config/$env:PROJECT_TARGET.ini" "$env:DIST/SKSE/Plugins/" }
+          Get-ChildItem -Recurse "$env:DIST" | Select-Object FullName
+
+      - name: Verify DLL is a valid self-contained SKSE plugin
+        shell: bash
+        run: |
+          python scripts/check_plugin_dll.py "$DIST/SKSE/Plugins/$PROJECT_TARGET.dll"
+          python scripts/list_dependencies.py "$DIST/SKSE/Plugins/$PROJECT_TARGET.dll"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.PROJECT_TARGET }}-SE-AE
+          path: ${{ env.DIST }}
+          if-no-files-found: error
+
+      - name: Publish to bemeyes-latest release
+        if: success() && github.event_name != 'pull_request'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd "$DIST" && zip -r ../BeMyEyes-SE-AE.zip . >/dev/null && cd ..
+          gh release view bemeyes-latest >/dev/null 2>&1 || \
+            gh release create bemeyes-latest BeMyEyes-SE-AE.zip --title "Be My Eyes - latest build" --notes "Latest CI build (SE + AE, single DLL, INI and PDB included)."
+          gh release upload bemeyes-latest BeMyEyes-SE-AE.zip --clobber

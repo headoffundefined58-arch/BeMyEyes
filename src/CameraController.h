@@ -1,0 +1,70 @@
+#pragma once
+
+#include "Settings.h"
+#include "RE/Skyrim.h"
+
+#include <chrono>
+
+namespace BME
+{
+	class CameraController
+	{
+	public:
+		static CameraController& Get();
+
+		// Installs the PlayerCamera::Update call-site hook. Returns false on failure.
+		bool Install();
+
+		void SetSettings(const Settings& a_settings) { settings_ = a_settings; }
+		Settings&       GetSettings() { return settings_; }
+		const Settings& GetSettings() const { return settings_; }
+
+		void SetDisabledByConflict(bool a_disabled) { disabledByConflict_ = a_disabled; }
+		bool IsDisabledByConflict() const { return disabledByConflict_; }
+		bool IsInstalled() const { return installed_; }
+
+		void ResetRuntimeState();
+
+		// Called right after PlayerCamera's internal TESCamera::Update() call.
+		void PostCameraUpdate(RE::TESCamera* a_camera);
+
+	private:
+		CameraController() = default;
+
+		void        ApplyBodyVisibility(RE::PlayerCharacter* a_player, RE::NiNode* a_body);
+		void        RestoreBody(RE::PlayerCharacter* a_player);
+		void        ResetBodyCache();
+		RE::NiAVObject* FindInBody(RE::NiNode* a_body, const char* const* a_candidates, std::size_t a_count) const;
+		float       ComputeEyeHeight(RE::PlayerCharacter* a_player) const;
+		float       ComputeDarkness(RE::PlayerCharacter* a_player) const;
+		bool        ComputeRotation(RE::FirstPersonState* a_state, RE::PlayerCharacter* a_player, RE::NiMatrix3& a_out) const;
+
+		struct SavedNode
+		{
+			RE::NiAVObject* node{ nullptr };
+			float           originalScale{ 1.0f };
+			bool            searched{ false };
+		};
+
+		Settings settings_{};
+		bool     installed_{ false };
+		bool     disabledByConflict_{ false };
+
+		// Reused per-frame state (main thread only).
+		bool                                  hasTime_{ false };
+		std::chrono::steady_clock::time_point lastTime_{};
+		bool                                  hasPos_{ false };
+		float                                 smoothZ_{ 0.0f };
+		bool                                  hasFov_{ false };
+		float                                 fovCurrent_{ 115.0f };
+
+		// First-person body cache.
+		RE::NiAVObject* body3D_{ nullptr };
+		SavedNode       head_{};
+		SavedNode       leftArm_{};
+		SavedNode       rightArm_{};
+
+		// Debug counters.
+		std::uint64_t frameCount_{ 0 };
+	};
+}
