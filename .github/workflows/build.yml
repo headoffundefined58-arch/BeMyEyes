@@ -64,13 +64,14 @@ jobs:
             --triplet ${{ env.VCPKG_TRIPLET }}
 
       - name: Configure
-        run: >
-          cmake -B ${{ env.BUILD_DIR }} -S .
-          -A x64
-          -DCMAKE_TOOLCHAIN_FILE="$VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
-          -DVCPKG_TARGET_TRIPLET=${{ env.VCPKG_TRIPLET }}
-          -DENABLE_SKYRIM_SE=ON -DENABLE_SKYRIM_AE=ON -DENABLE_SKYRIM_VR=OFF
-          -DBUILD_TESTS=OFF
+        shell: bash
+        run: |
+          cmake -B "$BUILD_DIR" -S . \
+            -A x64 \
+            -DCMAKE_TOOLCHAIN_FILE="$VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" \
+            -DVCPKG_TARGET_TRIPLET="$VCPKG_TRIPLET" \
+            -DENABLE_SKYRIM_SE=ON -DENABLE_SKYRIM_AE=ON -DENABLE_SKYRIM_VR=OFF \
+            -DBUILD_TESTS=OFF
 
       - name: Build
         run: cmake --build ${{ env.BUILD_DIR }} --config Release --parallel
