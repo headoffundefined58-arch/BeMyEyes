@@ -35,6 +35,39 @@ namespace BME
 			}
 		}
 
+		RE::NiQuaternion SlerpQuat(const RE::NiQuaternion& a, const RE::NiQuaternion& b, float t)
+		{
+			float dot = a.w * b.w + a.x * b.x + a.y * b.y + a.z * b.z;
+			RE::NiQuaternion end = b;
+			if (dot < 0.0f) {
+				end = { -b.w, -b.x, -b.y, -b.z };
+				dot = -dot;
+			}
+			if (dot > 0.9995f) {
+				RE::NiQuaternion r{
+					a.w + (end.w - a.w) * t,
+					a.x + (end.x - a.x) * t,
+					a.y + (end.y - a.y) * t,
+					a.z + (end.z - a.z) * t
+				};
+				const float len = std::sqrt(r.w * r.w + r.x * r.x + r.y * r.y + r.z * r.z);
+				if (len > 1e-6f) {
+					r.w /= len; r.x /= len; r.y /= len; r.z /= len;
+				}
+				return r;
+			}
+			const float theta = std::acos(std::clamp(dot, -1.0f, 1.0f));
+			const float sinTheta = std::sin(theta);
+			const float w1 = std::sin((1.0f - t) * theta) / sinTheta;
+			const float w2 = std::sin(t * theta) / sinTheta;
+			return {
+				a.w * w1 + end.w * w2,
+				a.x * w1 + end.x * w2,
+				a.y * w1 + end.y * w2,
+				a.z * w1 + end.z * w2
+			};
+		}
+
 		RE::NiMatrix3 QuatToMatrix(const RE::NiQuaternion& a_q)
 		{
 			float w = a_q.w;
@@ -53,20 +86,82 @@ namespace BME
 				x = y = z = 0.0f;
 			}
 
-		// Skyrim stores NiMatrix3 in row-vector (transpose) convention.
-		// FirstPersonState::Update writes this exact matrix into cameraRoot->local.rotate.
-		// The standard right-handed formula is the transpose and inverts both yaw and pitch.
-		RE::NiMatrix3 m;
-		m.entry[0][0] = 1.0f - 2.0f * (y * y + z * z);
-		m.entry[0][1] = 2.0f * (x * y - w * z);
-		m.entry[0][2] = 2.0f * (x * z + w * y);
-		m.entry[1][0] = 2.0f * (x * y + w * z);
-		m.entry[1][1] = 1.0f - 2.0f * (x * x + z * z);
-		m.entry[1][2] = 2.0f * (y * z - w * x);
-		m.entry[2][0] = 2.0f * (x * z - w * y);
-		m.entry[2][1] = 2.0f * (y * z + w * x);
-		m.entry[2][2] = 1.0f - 2.0f * (x * x + y * y);
-		return m;
+			// Skyrim stores NiMatrix3 in row-vector (transpose) convention.
+			// FirstPersonState::Update writes this exact matrix into cameraRoot->local.rotate.
+			RE::NiMatrix3 m;
+			m.entry[0][0] = 1.0f - 2.0f * (y * y + z * z);
+			m.entry[0][1] = 2.0f * (x * y - w * z);
+			m.entry[0][2] = 2.0f * (x * z + w * y);
+			m.entry[1][0] = 2.0f * (x * y + w * z);
+			m.entry[1][1] = 1.0f - 2.0f * (x * x + z * z);
+			m.entry[1][2] = 2.0f * (y * z - w * x);
+			m.entry[2][0] = 2.0f * (x * z - w * y);
+			m.entry[2][1] = 2.0f * (y * z + w * x);
+			m.entry[2][2] = 1.0f - 2.0f * (x * x + y * y);
+			return m;
+		}
+
+		// Gimbal orientation lock: force zero roll, level horizon, keep yaw/pitch.
+		RE::NiMatrix3 LockGimbalRoll(const RE::NiMatrix3& a_m)
+		{
+			RE::NiPoint3 forward{ a_m.entry[1][0], a_m.entry[1][1], a_m.entry[1][2] };
+			if (forward.Unitize() < 1e-4f) {
+				return a_m;
+			}
+			const RE::NiPoint3 worldUp{ 0.0f, 0.0f, 1.0f };
+			RE::NiPoint3 right = forward.Cross(worldUp);
+			if (right.Unitize() < 1e-3f) {
+				// Looking nearly straight up/down: preserve yaw from the source matrix.
+				right = { a_m.entry[0][0], a_m.entry[0][1], 0.0f };
+				if (right.Unitize() < 1e-3f) {
+					return a_m;
+				}
+			}
+			const RE::NiPoint3 up = right.Cross(forward);
+			RE::NiMatrix3 out;
+			out.entry[0][0] = right.x; out.entry[0][1] = right.y; out.entry[0][2] = right.z;
+			out.entry[1][0] = forward.x; out.entry[1][1] = forward.y; out.entry[1][2] = forward.z;
+			out.entry[2][0] = up.x; out.entry[2][1] = up.y; out.entry[2][2] = up.z;
+			return out;
+		}
+
+		RE::NiPoint3 PushOutOfEllipsoid(const RE::NiPoint3& a_point, const RE::NiPoint3& a_center,
+		                                const RE::NiMatrix3& a_rot, const RE::NiPoint3& a_radii)
+		{
+			const RE::NiPoint3 local = a_rot.Transpose() * (a_point - a_center);
+			const RE::NiPoint3 norm{ local.x / a_radii.x, local.y / a_radii.y, local.z / a_radii.z };
+			const float len = norm.Length();
+			if (len >= 1.0f) {
+				return a_point;
+			}
+			RE::NiPoint3 exitLocal;
+			if (len < 1e-4f) {
+				exitLocal = { 0.0f, a_radii.y, 0.0f };  // degenerate case: exit through the face
+			} else {
+				exitLocal = { norm.x / len * a_radii.x, norm.y / len * a_radii.y, norm.z / len * a_radii.z };
+			}
+			return a_center + (a_rot * exitLocal);
+		}
+
+		RE::NiPoint3 PushOutOfCapsule(const RE::NiPoint3& a_point, const RE::NiPoint3& a,
+		                              const RE::NiPoint3& b, float a_radius)
+		{
+			const RE::NiPoint3 ab = b - a;
+			const float lenSq = ab.SqrLength();
+			float t = 0.0f;
+			if (lenSq > 1e-6f) {
+				t = std::clamp((a_point - a).Dot(ab) / lenSq, 0.0f, 1.0f);
+			}
+			const RE::NiPoint3 closest = a + ab * t;
+			RE::NiPoint3 d = a_point - closest;
+			const float dist = d.Length();
+			if (dist >= a_radius) {
+				return a_point;
+			}
+			if (dist < 1e-4f) {
+				return closest + RE::NiPoint3{ 0.0f, a_radius, 0.0f };
+			}
+			return closest + d * (a_radius / dist);
 		}
 
 		// Depth-limited recursive search so a malformed graph can never recurse forever.
@@ -109,9 +204,19 @@ namespace BME
 			"Hair [Hair]",
 			"Hair"
 		};
-		const char* const kEyeNames[] = {
-			"NPCEyeBone",
-			"NPC EyeBrow"
+		const char* const kSpineLowNames[] = {
+			"NPC Spine1 [Spn1]",
+			"NPC Spine1",
+			"Bip01 Spine1",
+			"NPC Spine [Spn0]",
+			"NPC Pelvis [Pelv]"
+		};
+		const char* const kSpineHighNames[] = {
+			"NPC Neck [Neck]",
+			"NPC Neck",
+			"Bip01 Neck",
+			"NPC Spine2 [Spn2]",
+			"NPC Spine2"
 		};
 		const char* const kLeftArmNames[] = {
 			"NPC L UpperArm [LUar]",
@@ -122,7 +227,10 @@ namespace BME
 			"NPC R UpperArm"
 		};
 	}
+}
 
+namespace BME
+{
 	CameraController& CameraController::Get()
 	{
 		static CameraController instance;
@@ -189,7 +297,6 @@ namespace BME
 		const auto result = smoothCam_->RequestCameraControl(handle);
 		if (result == SmoothCamAPI::APIResult::OK || result == SmoothCamAPI::APIResult::AlreadyGiven) {
 			smoothCamControl_ = true;
-			// Keep SmoothCam's third-person interpolators warm so handing back is seamless.
 			if (smoothCamVersion_ >= SmoothCamAPI::InterfaceVersion::V2) {
 				static_cast<SmoothCamAPI::IVSmoothCam2*>(smoothCam_)->RequestInterpolatorUpdates(handle, true);
 			}
@@ -200,11 +307,11 @@ namespace BME
 	void CameraController::ResetRuntimeState()
 	{
 		ReleaseSmoothCamControl();
-		hasPos_ = false;
+		hasGimbal_ = false;
 		hasFov_ = false;
 		hasTime_ = false;
-		smoothZ_ = 0.0f;
 		fovCurrent_ = settings_.baseFOV;
+		RestoreBody(nullptr);
 		ResetBodyCache();
 		frameCount_ = 0;
 	}
@@ -227,7 +334,7 @@ namespace BME
 		// ---- POV switch anti-clipping: skip the 3rd -> 1st camera tween ----
 		// Vanilla's tween linearly flies the camera from behind the character to the
 		// eye position, sweeping straight through the torso/head. Snap directly to
-		// FirstPersonState instead so the camera never passes inside the body.
+		// FirstPersonState so the camera never passes inside the body.
 		if (currentState && (currentState->id == RE::CameraStates::kTween ||
 		                     currentState->id == RE::CameraStates::kPCTransition) &&
 		    lastStableState_ == RE::CameraStates::kThirdPerson) {
@@ -249,7 +356,7 @@ namespace BME
 		SyncSmoothCamControl(inFirstPerson);
 		if (!inFirstPerson) {
 			RestoreBody(player);
-			hasPos_ = false;
+			hasGimbal_ = false;
 			return;
 		}
 
@@ -286,12 +393,8 @@ namespace BME
 		fpState->sittingRotation = 0.0f;
 		fpState->currentPitchOffset = 0.0f;
 		fpState->targetPitchOffset = 0.0f;
-		fpState->dampeningOffset.x = 0.0f;
-		fpState->dampeningOffset.y = 0.0f;
-		fpState->dampeningOffset.z = 0.0f;
-		fpState->lastFrameSpringVelocity.x = 0.0f;
-		fpState->lastFrameSpringVelocity.y = 0.0f;
-		fpState->lastFrameSpringVelocity.z = 0.0f;
+		fpState->dampeningOffset = { 0.0f, 0.0f, 0.0f };
+		fpState->lastFrameSpringVelocity = { 0.0f, 0.0f, 0.0f };
 		if (settings_.disableAutoVanity) {
 			playerCamera->allowAutoVanityMode = false;
 		}
@@ -299,34 +402,52 @@ namespace BME
 		// ---- body visibility (see your own body in first person) ----
 		ApplyBodyVisibility(player, bodyNode);
 
-		// ---- rotation: engine base view quaternion, without spring / sway ----
-		RE::NiMatrix3 rotation;
-		if (!ComputeRotation(fpState, player, rotation)) {
+		// ---- gimbal rotation: pure look yaw/pitch, zero roll, damped ----
+		RE::NiQuaternion targetQuat{ 1.0f, 0.0f, 0.0f, 0.0f };
+		if (!ComputeRotation(fpState, player, targetQuat)) {
 			return;
 		}
+		if (!hasGimbal_) {
+			gimbalQuat_ = targetQuat;
+		} else {
+			const float rotAlpha = 1.0f - std::exp(-settings_.rotSmooth * dt);
+			gimbalQuat_ = SlerpQuat(gimbalQuat_, targetQuat, rotAlpha);
+		}
+		RE::NiMatrix3 rotation = LockGimbalRoll(QuatToMatrix(gimbalQuat_));
 
-		// ---- position: keep the engine's character-driven first-person camera ----
-		// FirstPersonState::Update already computes the eye position from the actor's
-		// animated skeleton (height, crouch, sit, swim, jump, high heels, head bob).
-		// We do NOT invent a separate eye height or jam the camera into the eye bone;
-		// instead the body model is aligned to the camera below (community approach).
-		const auto position = player->GetPosition();
-		RE::NiPoint3 cameraPosition = cameraRoot->local.translate;
-		if (!std::isfinite(cameraPosition.x) || !std::isfinite(cameraPosition.y) || !std::isfinite(cameraPosition.z)) {
-			cameraPosition = position;
+		// ---- gimbal translation anchor ----
+		// FirstPersonState::Update computes the character-driven eye position from the
+		// actor's root motion (height, crouch, sit, swim, jump, high heels). We use it as
+		// the gimbal mount and damp it to remove head-bob / step / landing shake.
+		const auto actorPos = player->GetPosition();
+		RE::NiPoint3 rawAnchor = cameraRoot->local.translate;
+		if (!std::isfinite(rawAnchor.x) || !std::isfinite(rawAnchor.y) || !std::isfinite(rawAnchor.z)) {
+			rawAnchor = actorPos;
 		}
 
 		bool jumping = false;
 		if (auto* controller = player->GetCharController()) {
 			jumping = controller->flags.all(RE::CHARACTER_FLAGS::kJumping);
 		}
-
 		if (jumping) {
-			cameraPosition.z += settings_.jumpEyeOffset;
+			rawAnchor.z += settings_.jumpEyeOffset;
 		}
 
-		// Align the visible third-person body so its eyes sit at the camera position.
-		AlignBodyToCamera(player, bodyNode, cameraPosition);
+		if (!hasGimbal_ || (rawAnchor - gimbalPos_).Length() > 150.0f) {
+			gimbalPos_ = rawAnchor;  // first frame or teleport: snap
+			hasGimbal_ = true;
+		} else {
+			const float rate = jumping ? settings_.jumpSmooth : settings_.positionSmooth;
+			const float alpha = 1.0f - std::exp(-rate * dt);
+			gimbalPos_ += (rawAnchor - gimbalPos_) * alpha;
+		}
+
+		// ---- body collision shell: keep the camera outside the body mesh ----
+		float pushOut = 0.0f;
+		const RE::NiPoint3 cameraPosition = ResolveBodyCollision(player, bodyNode, gimbalPos_, rotation, pushOut);
+
+		// ---- first-person arms/weapon stay glued to the gimbal view ----
+		SyncFirstPersonModel(player, cameraPosition);
 
 		// ---- FOV: fixed 115 base sector, per-race, light/eye adaptation ----
 		const float darkness = ComputeDarkness(player);
@@ -353,7 +474,7 @@ namespace BME
 		playerCamera->worldFOV = fovCurrent_;
 		playerCamera->firstPersonFOV = fovCurrent_;
 
-		// ---- near plane: pull closer when looking down to avoid body/near clipping ----
+		// ---- near plane: small enough to see the body up close ----
 		if (settings_.adjustNearPlane && cameraRoot->children.size() > 0) {
 			if (auto* niCamera = reinterpret_cast<RE::NiCamera*>(cameraRoot->children[0].get())) {
 				const float forwardZ = rotation.entry[1][2];  // row-vector: camera local +Y maps to row 1
@@ -363,7 +484,7 @@ namespace BME
 			}
 		}
 
-		// ---- commit camera transform ----
+		// ---- commit gimbal transform ----
 		cameraRoot->local.rotate = rotation;
 		cameraRoot->local.translate = cameraPosition;
 		RE::NiUpdateData updateData{};
@@ -372,10 +493,10 @@ namespace BME
 		cameraRoot->Update(updateData);
 
 		if (settings_.debugLog && (frameCount_ % 120) == 0) {
-			SKSE::log::info("[BeMyEyes] fp pos=({:.1f},{:.1f},{:.1f}) actorZ={:.2f} vanilla=({:.1f},{:.1f},{:.1f}) eyeBone={} fpEye={} jump={} fov={:.2f} target={:.2f} dark={:.2f}",
-				cameraPosition.x, cameraPosition.y, cameraPosition.z, position.z,
-				cameraRoot->local.translate.x, cameraRoot->local.translate.y, cameraRoot->local.translate.z,
-				eye_ ? 1 : 0, fpEye_ ? 1 : 0, jumping, fovCurrent_, targetFov, darkness);
+			SKSE::log::info("[BeMyEyes] fp=({:.1f},{:.1f},{:.1f}) actorZ={:.2f} raw=({:.1f},{:.1f},{:.1f}) push={:.2f} head={} fov={:.2f} jump={}",
+				cameraPosition.x, cameraPosition.y, cameraPosition.z, actorPos.z,
+				rawAnchor.x, rawAnchor.y, rawAnchor.z, pushOut,
+				head_.node ? 1 : 0, fovCurrent_, jumping);
 		}
 	}
 
@@ -392,25 +513,19 @@ namespace BME
 	void CameraController::ResetBodyCache()
 	{
 		body3D_ = nullptr;
-		bodyNode_ = nullptr;
-		bodyTranslated_ = false;
 		head_ = {};
 		leftArm_ = {};
 		rightArm_ = {};
-		eye_ = nullptr;
-		eyeSearched_ = false;
-		fpEye_ = nullptr;
-		fpEyeSearched_ = false;
-		headAttachments_.clear();
+		spineLow_ = {};
+		spineHigh_ = {};
+		hiddenAttachments_.clear();
+		fp3D_ = nullptr;
 	}
 
 	void CameraController::RestoreBody(RE::PlayerCharacter* a_player)
 	{
-		if (!body3D_) {
-			return;
-		}
-		const auto* current3D = a_player ? a_player->Get3D(false) : nullptr;
-		if (current3D == body3D_) {
+		const bool sameBody = body3D_ && (!a_player || a_player->Get3D(false) == body3D_);
+		if (sameBody) {
 			auto restoreNode = [](SavedNode& a_saved) {
 				if (!a_saved.node) {
 					return;
@@ -421,14 +536,16 @@ namespace BME
 			restoreNode(head_);
 			restoreNode(leftArm_);
 			restoreNode(rightArm_);
-			for (auto& attachment : headAttachments_) {
-				restoreNode(attachment);
+			restoreNode(spineLow_);
+			restoreNode(spineHigh_);
+			for (const auto& [node, scale] : hiddenAttachments_) {
+				if (node) {
+					node->local.scale = scale;
+					node->GetFlags().reset(RE::NiAVObject::Flag::kHidden);
+				}
 			}
-			if (bodyTranslated_ && bodyNode_ && bodyNode_ == body3D_) {
-				bodyNode_->local.translate = bodyOriginalTranslate_;
-				RE::NiUpdateData updateData{};
-				updateData.flags = RE::NiUpdateData::Flag::kDirty;
-				bodyNode_->Update(updateData);
+			if (fp3D_) {
+				fp3D_->local.translate = fpOriginalTranslate_;
 			}
 		}
 		ResetBodyCache();
@@ -437,33 +554,12 @@ namespace BME
 	void CameraController::ApplyBodyVisibility(RE::PlayerCharacter* a_player, RE::NiNode* a_body)
 	{
 		if (body3D_ != a_body) {
-			// A new 3D model: drop cached pointers without touching the old (possibly freed) nodes.
+			// New 3D model: drop cached pointers without touching the old (possibly freed) nodes.
 			ResetBodyCache();
 			body3D_ = a_body;
 		}
 
-		if (settings_.showBody) {
-			a_body->GetFlags().reset(RE::NiAVObject::Flag::kHidden);
-		}
-
-		auto hideNode = [](RE::NiAVObject* a_node, bool a_hide, float a_originalScale) {
-			if (!a_node) {
-				return;
-			}
-			if (a_hide) {
-				a_node->GetFlags().set(RE::NiAVObject::Flag::kHidden);
-				if (a_node->local.scale > 0.0015f) {
-					a_node->local.scale = 0.001f;
-				}
-			} else {
-				a_node->GetFlags().reset(RE::NiAVObject::Flag::kHidden);
-				if (a_node->local.scale < 0.0015f) {
-					a_node->local.scale = a_originalScale;
-				}
-			}
-		};
-
-		auto applyHide = [&](SavedNode& a_saved, const char* const* a_names, std::size_t a_count, bool a_hide) {
+		auto cacheNode = [&](SavedNode& a_saved, const char* const* a_names, std::size_t a_count) {
 			if (!a_saved.searched) {
 				a_saved.searched = true;
 				a_saved.node = FindInBody(a_body, a_names, a_count);
@@ -471,17 +567,38 @@ namespace BME
 					a_saved.originalScale = a_saved.node->local.scale;
 				}
 			}
-			hideNode(a_saved.node, a_hide, a_saved.originalScale);
+		};
+		auto hideNode = [](const SavedNode& a_saved, bool a_hide) {
+			if (!a_saved.node) {
+				return;
+			}
+			if (a_hide) {
+				a_saved.node->GetFlags().set(RE::NiAVObject::Flag::kHidden);
+				if (a_saved.node->local.scale > 0.0015f) {
+					a_saved.node->local.scale = 0.001f;
+				}
+			} else {
+				a_saved.node->GetFlags().reset(RE::NiAVObject::Flag::kHidden);
+				if (a_saved.node->local.scale < 0.0015f) {
+					a_saved.node->local.scale = a_saved.originalScale;
+				}
+			}
 		};
 
-		if (settings_.showBody) {
-			applyHide(head_, kHeadNames, ArrayCount(kHeadNames), settings_.hideHead);
-			applyHide(leftArm_, kLeftArmNames, ArrayCount(kLeftArmNames), settings_.hideThirdPersonArms);
-			applyHide(rightArm_, kRightArmNames, ArrayCount(kRightArmNames), settings_.hideThirdPersonArms);
+		cacheNode(head_, kHeadNames, ArrayCount(kHeadNames));
+		cacheNode(leftArm_, kLeftArmNames, ArrayCount(kLeftArmNames));
+		cacheNode(rightArm_, kRightArmNames, ArrayCount(kRightArmNames));
+		cacheNode(spineLow_, kSpineLowNames, ArrayCount(kSpineLowNames));
+		cacheNode(spineHigh_, kSpineHighNames, ArrayCount(kSpineHighNames));
 
-			// Hair/helmets/ears are separate biped part clones and may not be children
-			// of the skeleton head node. Hide all head-worn attachments too so the
-			// camera never looks at the inside or top of a helmet/hair mesh.
+		if (settings_.showBody) {
+			a_body->GetFlags().reset(RE::NiAVObject::Flag::kHidden);
+			hideNode(head_, settings_.hideHead);
+			hideNode(leftArm_, settings_.hideThirdPersonArms);
+			hideNode(rightArm_, settings_.hideThirdPersonArms);
+
+			// Hair/helmets/ears are separate biped part clones. Equipment can change while
+			// in first person, so re-scan these slots every frame.
 			if (settings_.hideHead) {
 				static constexpr RE::BIPED_OBJECT kHeadSlots[] = {
 					RE::BIPED_OBJECTS::kHead,
@@ -500,81 +617,103 @@ namespace BME
 						if (!part) {
 							continue;
 						}
-						bool found = false;
-						for (const auto& existing : headAttachments_) {
-							if (existing.node == part) {
-								found = true;
-								break;
-							}
+						if (hiddenAttachments_.find(part) == hiddenAttachments_.end()) {
+							hiddenAttachments_.emplace(part, part->local.scale);
 						}
-						if (found) {
-							continue;
+						part->GetFlags().set(RE::NiAVObject::Flag::kHidden);
+						if (part->local.scale > 0.0015f) {
+							part->local.scale = 0.001f;
 						}
-						SavedNode saved{};
-						saved.searched = true;
-						saved.node = part;
-						saved.originalScale = part->local.scale;
-						hideNode(part, true, saved.originalScale);
-						headAttachments_.push_back(saved);
 					}
-				}
-			}
-		}
-
-		if (!eyeSearched_) {
-			eyeSearched_ = true;
-			eye_ = FindInBody(a_body, kEyeNames, ArrayCount(kEyeNames));
-		}
-		if (!fpEyeSearched_) {
-			fpEyeSearched_ = true;
-			if (auto* fp3D = a_player->Get3D(true)) {
-				if (auto* fpNode = fp3D->AsNode()) {
-					fpEye_ = FindInBody(fpNode, kEyeNames, ArrayCount(kEyeNames));
 				}
 			}
 		}
 	}
 
-	void CameraController::AlignBodyToCamera(RE::PlayerCharacter* a_player, RE::NiNode* a_body, const RE::NiPoint3& a_cameraPos)
+	void CameraController::SyncFirstPersonModel(RE::PlayerCharacter* a_player, const RE::NiPoint3& a_cameraPos)
 	{
-		if (!settings_.showBody || !head_.node) {
+		// Bind vanilla first-person arms/weapon to the gimbal anchor so first-person
+		// action animations never drift away from the view. The third-person body stays
+		// at its real world position, keeping its own animations/world alignment intact.
+		auto* fp3D = a_player->Get3D(true);
+		auto* fpNode = fp3D ? fp3D->AsNode() : nullptr;
+		if (!fpNode) {
 			return;
 		}
+		if (fp3D_ != fpNode) {
+			fp3D_ = fpNode;
+			fpOriginalTranslate_ = fpNode->local.translate;
+		}
+		fpNode->fadeAmount = 1.0f;
+		fpNode->GetFlags().reset(RE::NiAVObject::Flag::kHidden);
 
-		// Community approach (ImprovedCameraSE): instead of jamming the camera into
-		// the eye bone, move the visible body so its eye position coincides with the
-		// engine's character-driven camera. The camera itself keeps following the actor.
-		if (!bodyTranslated_) {
-			bodyNode_ = a_body;
-			bodyOriginalTranslate_ = a_body->local.translate;
-			bodyTranslated_ = true;
+		const RE::NiPoint3 local = fpNode->parent ?
+			(fpNode->parent->world.Invert() * a_cameraPos) : a_cameraPos;
+		if (std::isfinite(local.x) && std::isfinite(local.y) && std::isfinite(local.z)) {
+			fpNode->local.translate = local;
+			RE::NiUpdateData updateData{};
+			updateData.flags = RE::NiUpdateData::Flag::kDirty;
+			fpNode->Update(updateData);
+		}
+	}
+
+	RE::NiPoint3 CameraController::ResolveBodyCollision(RE::PlayerCharacter* a_player, RE::NiNode* a_body,
+	                                                     const RE::NiPoint3& a_cam,
+	                                                     const RE::NiMatrix3& a_viewRot,
+	                                                     float& a_pushOut) const
+	{
+		a_pushOut = 0.0f;
+		if (!settings_.bodyCollision || !head_.node || !a_body) {
+			return a_cam;
 		}
 
 		const float scale = std::clamp(a_body->world.scale, 0.1f, 10.0f);
-		RE::NiPoint3 eyeLocal{ 0.0f, 6.0f, 10.0f };  // fallback: head pivot to eye
-		if (eye_) {
-			eyeLocal = eye_->local.translate;
-		}
-		eyeLocal.x *= head_.originalScale * scale;
-		eyeLocal.y *= head_.originalScale * scale;
-		eyeLocal.z *= head_.originalScale * scale;
+		const float margin = settings_.bodyCollisionMargin * scale;
+		RE::NiPoint3 out = a_cam;
 
-		const auto& m = head_.node->world.rotate;
-		const RE::NiPoint3 eyeOffset{
-			eyeLocal.x * m.entry[0][0] + eyeLocal.y * m.entry[1][0] + eyeLocal.z * m.entry[2][0],
-			eyeLocal.x * m.entry[0][1] + eyeLocal.y * m.entry[1][1] + eyeLocal.z * m.entry[2][1],
-			eyeLocal.x * m.entry[0][2] + eyeLocal.y * m.entry[1][2] + eyeLocal.z * m.entry[2][2]
-		};
-		const RE::NiPoint3 eyeWorld = head_.node->world.translate + eyeOffset;
-		RE::NiPoint3 delta{ a_cameraPos.x - eyeWorld.x, a_cameraPos.y - eyeWorld.y, a_cameraPos.z - eyeWorld.z };
-		const float dist = delta.Length();
-		if (!std::isfinite(dist) || dist < 0.01f || dist > 80.0f) {
-			return;
+		// 1) Torso/neck capsule.
+		if (spineLow_.node && spineHigh_.node) {
+			out = PushOutOfCapsule(out, spineLow_.node->world.translate, spineHigh_.node->world.translate,
+			                       settings_.torsoRadius * scale + margin);
 		}
-		a_body->local.translate += delta;
-		RE::NiUpdateData updateData{};
-		updateData.flags = RE::NiUpdateData::Flag::kDirty;
-		a_body->Update(updateData);
+
+		// 2) Head skull ellipsoid (local axes follow the head node).
+		const auto& headRot = head_.node->world.rotate;
+		const RE::NiPoint3 skullCenter = head_.node->world.translate +
+			(headRot * RE::NiPoint3{ 0.0f, 2.0f * scale, 10.0f * scale });
+		const RE::NiPoint3 radii{
+			(settings_.headRadiusSide + settings_.bodyCollisionMargin) * scale,
+			(settings_.headRadiusForward + settings_.bodyCollisionMargin) * scale,
+			(settings_.headRadiusUp + settings_.bodyCollisionMargin) * scale
+		};
+		out = PushOutOfEllipsoid(out, skullCenter, headRot, radii);
+
+		// 3) Front-of-face clearance: the eye is on the front surface of the skull,
+		//    never inside it. Exit deterministically along horizontal view forward.
+		RE::NiPoint3 forward{ a_viewRot.entry[1][0], a_viewRot.entry[1][1], 0.0f };
+		if (forward.Unitize() < 1e-4f) {
+			forward = headRot * RE::NiPoint3{ 0.0f, 1.0f, 0.0f };
+			forward.z = 0.0f;
+			forward.Unitize();
+		}
+		const RE::NiPoint3 eyeWorld = head_.node->world.translate +
+			(headRot * RE::NiPoint3{ 0.0f, 6.0f * scale, 10.0f * scale });
+		const float d = (out - eyeWorld).Dot(forward);
+		if (d < margin) {
+			out += forward * (margin - d);
+		}
+
+		// If vanilla already pulled the camera back for a world collision, reduce our
+		// forward push so we don't push the camera through a nearby wall.
+		RE::NiPoint3 delta = out - a_cam;
+		float dist = delta.Length();
+		if (dist > settings_.maxCollisionPush) {
+			delta *= (settings_.maxCollisionPush / dist);
+			out = a_cam + delta;
+			dist = settings_.maxCollisionPush;
+		}
+		a_pushOut = dist;
+		return out;
 	}
 
 	float CameraController::ComputeDarkness(RE::PlayerCharacter* a_player) const
@@ -607,7 +746,8 @@ namespace BME
 		return std::clamp(1.0f - daylight, 0.0f, 1.0f);
 	}
 
-	bool CameraController::ComputeRotation(RE::FirstPersonState* a_state, RE::PlayerCharacter* a_player, RE::NiMatrix3& a_out) const
+	bool CameraController::ComputeRotation(RE::FirstPersonState* a_state, RE::PlayerCharacter* a_player,
+	                                        RE::NiQuaternion& a_out) const
 	{
 		if (!a_state) {
 			return false;
@@ -624,20 +764,17 @@ namespace BME
 			return false;
 		}
 
-		RE::NiQuaternion q{};
 		if (settings_.zeroAnimationSway && a_state->firstPersonCameraObj) {
 			// Feed GetRotation a yaw-only camera object: the engine then returns
 			// the pure look direction with no animation-driven head sway.
 			auto* camObj = a_state->firstPersonCameraObj;
 			const RE::NiMatrix3 saved = camObj->world.rotate;
 			camObj->world.rotate.SetEulerAnglesXYZ(0.0f, 0.0f, a_player->GetAngleZ());
-			getRotation(a_state, &q);
+			getRotation(a_state, &a_out);
 			camObj->world.rotate = saved;
 		} else {
-			getRotation(a_state, &q);
+			getRotation(a_state, &a_out);
 		}
-
-		a_out = QuatToMatrix(q);
 		return true;
 	}
 }

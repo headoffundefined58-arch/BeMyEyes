@@ -103,9 +103,18 @@ namespace BME
 				else if (a_key == "fjumpeyeoffset") { s.jumpEyeOffset = ToFloat(a_val, s.jumpEyeOffset, -64.0f, 128.0f); }
 				else if (a_key == "fpositionsmooth") { s.positionSmooth = ToFloat(a_val, s.positionSmooth, 0.1f, 120.0f); }
 				else if (a_key == "fjumpsmooth") { s.jumpSmooth = ToFloat(a_val, s.jumpSmooth, 0.1f, 120.0f); }
+				else if (a_key == "frotsmooth") { s.rotSmooth = ToFloat(a_val, s.rotSmooth, 0.1f, 120.0f); }
 				else if (a_key == "feyeheightmin") { s.eyeHeightMin = ToFloat(a_val, s.eyeHeightMin, 1.0f, 500.0f); }
 				else if (a_key == "feyeheightmax") { s.eyeHeightMax = ToFloat(a_val, s.eyeHeightMax, 1.0f, 1000.0f); }
 				else if (a_key == "busearacefov") { s.useRaceFOV = ToBool(a_val, s.useRaceFOV); }
+			} else if (a_section == "bodycollision") {
+				if (a_key == "benablebodycollision") { s.bodyCollision = ToBool(a_val, s.bodyCollision); }
+				else if (a_key == "fbodycollisionmargin") { s.bodyCollisionMargin = ToFloat(a_val, s.bodyCollisionMargin, 0.0f, 16.0f); }
+				else if (a_key == "fheadradiusside") { s.headRadiusSide = ToFloat(a_val, s.headRadiusSide, 4.0f, 32.0f); }
+				else if (a_key == "fheadradiusforward") { s.headRadiusForward = ToFloat(a_val, s.headRadiusForward, 4.0f, 32.0f); }
+				else if (a_key == "fheadradiusup") { s.headRadiusUp = ToFloat(a_val, s.headRadiusUp, 4.0f, 32.0f); }
+				else if (a_key == "ftorusradius") { s.torsoRadius = ToFloat(a_val, s.torsoRadius, 4.0f, 32.0f); }
+				else if (a_key == "fmaxcollisionpush") { s.maxCollisionPush = ToFloat(a_val, s.maxCollisionPush, 1.0f, 64.0f); }
 			} else if (a_section == "light") {
 				if (a_key == "finteriorbrightref") { s.interiorBrightRef = ToFloat(a_val, s.interiorBrightRef, 1.0f, 255.0f); }
 			} else if (a_section == "nearplane") {

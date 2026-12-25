@@ -5,6 +5,7 @@
 #include "RE/Skyrim.h"
 
 #include <chrono>
+#include <unordered_map>
 #include <vector>
 
 namespace BME
@@ -36,14 +37,17 @@ namespace BME
 	private:
 		CameraController() = default;
 
-		void        ApplyBodyVisibility(RE::PlayerCharacter* a_player, RE::NiNode* a_body);
-		void        AlignBodyToCamera(RE::PlayerCharacter* a_player, RE::NiNode* a_body, const RE::NiPoint3& a_cameraPos);
-		void        RestoreBody(RE::PlayerCharacter* a_player);
-		void        ResetBodyCache();
+		void            ApplyBodyVisibility(RE::PlayerCharacter* a_player, RE::NiNode* a_body);
+		void            SyncFirstPersonModel(RE::PlayerCharacter* a_player, const RE::NiPoint3& a_cameraPos);
+		void            RestoreBody(RE::PlayerCharacter* a_player);
+		void            ResetBodyCache();
 		RE::NiAVObject* FindInBody(RE::NiNode* a_body, const char* const* a_candidates, std::size_t a_count) const;
-		float       ComputeDarkness(RE::PlayerCharacter* a_player) const;
-		bool        ComputeRotation(RE::FirstPersonState* a_state, RE::PlayerCharacter* a_player, RE::NiMatrix3& a_out) const;
-		void        SyncSmoothCamControl(bool a_firstPerson);
+		RE::NiPoint3    ResolveBodyCollision(RE::PlayerCharacter* a_player, RE::NiNode* a_body,
+		                                     const RE::NiPoint3& a_cam, float& a_pushOut) const;
+		float           ComputeDarkness(RE::PlayerCharacter* a_player) const;
+		bool            ComputeRotation(RE::FirstPersonState* a_state, RE::PlayerCharacter* a_player,
+		                                RE::NiQuaternion& a_out) const;
+		void            SyncSmoothCamControl(bool a_firstPerson);
 
 		struct SavedNode
 		{
@@ -56,33 +60,36 @@ namespace BME
 		bool     installed_{ false };
 		bool     disabledByConflict_{ false };
 
-		// Reused per-frame state (main thread only).
+		// Reused per-frame state (game main thread only).
 		bool                                  hasTime_{ false };
 		std::chrono::steady_clock::time_point lastTime_{};
-		bool                                  hasPos_{ false };
-		float                                 smoothZ_{ 0.0f };
+		bool                                  hasGimbal_{ false };
 		bool                                  hasFov_{ false };
 		float                                 fovCurrent_{ 115.0f };
+		RE::NiPoint3                          gimbalPos_{};
+		RE::NiQuaternion                      gimbalQuat_{ 1.0f, 0.0f, 0.0f, 0.0f };
 
-		// First-person body cache.
+		// Third-person body cache (never translated: keeps animation/world alignment intact).
 		RE::NiAVObject* body3D_{ nullptr };
 		SavedNode       head_{};
 		SavedNode       leftArm_{};
 		SavedNode       rightArm_{};
+		SavedNode       spineLow_{};
+		SavedNode       spineHigh_{};
 		RE::NiAVObject* eye_{ nullptr };
 		bool            eyeSearched_{ false };
-		bool            bodyTranslated_{ false };
-		RE::NiAVObject* bodyNode_{ nullptr };
-		RE::NiPoint3    bodyOriginalTranslate_{};
+		std::unordered_map<RE::NiAVObject*, float> hiddenAttachments_{};
+
+		// First-person arms/weapon model cache (aligned to the gimbal camera).
+		RE::NiAVObject* fp3D_{ nullptr };
+		RE::NiPoint3    fpOriginalTranslate_{};
+
 		RE::CameraState lastStableState_{ RE::CameraStates::kThirdPerson };
-		RE::NiAVObject* fpEye_{ nullptr };
-		bool            fpEyeSearched_{ false };
-		std::vector<SavedNode> headAttachments_{};
 
 		// SmoothCam mod API (camera control handoff while in first person).
-		SmoothCamAPI::IVSmoothCam1*       smoothCam_{ nullptr };
-		SmoothCamAPI::InterfaceVersion    smoothCamVersion_{ SmoothCamAPI::InterfaceVersion::V1 };
-		bool                              smoothCamControl_{ false };
+		SmoothCamAPI::IVSmoothCam1*    smoothCam_{ nullptr };
+		SmoothCamAPI::InterfaceVersion smoothCamVersion_{ SmoothCamAPI::InterfaceVersion::V1 };
+		bool                           smoothCamControl_{ false };
 
 		// Debug counters.
 		std::uint64_t frameCount_{ 0 };
