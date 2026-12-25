@@ -7,11 +7,9 @@
 #include <cstring>
 #include <functional>
 
-#include "RE/A/Actor.h"
-#include "RE/N/NiCamera.h"
-#include "RE/N/NiPoint3.h"
-#include "RE/T/TESObjectREFR.h"
+// CommonLibSSE-NG internal headers require its PCH to be included first.
 #include "SKSE/SKSE.h"
+#include "RE/Skyrim.h"
 
 #if !defined(SMOOTHCAM_API_COMMONLIB)
 #define SMOOTHCAM_API_COMMONLIB

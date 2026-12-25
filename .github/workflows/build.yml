@@ -105,13 +105,18 @@ jobs:
           path: ${{ env.DIST }}
           if-no-files-found: error
 
+      - name: Package zip
+        shell: pwsh
+        run: |
+          if (Test-Path "BeMyEyes-SE-AE.zip") { Remove-Item "BeMyEyes-SE-AE.zip" -Force }
+          Compress-Archive -Path "$env:DIST/*" -DestinationPath "BeMyEyes-SE-AE.zip" -Recurse
+
       - name: Publish to bemeyes-latest release
         if: success() && github.event_name != 'pull_request'
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          cd "$DIST" && zip -r ../BeMyEyes-SE-AE.zip . >/dev/null && cd ..
           gh release view bemeyes-latest >/dev/null 2>&1 || \
             gh release create bemeyes-latest BeMyEyes-SE-AE.zip --title "Be My Eyes - latest build" --notes "Latest CI build (SE + AE, single DLL, INI and PDB included)."
           gh release upload bemeyes-latest BeMyEyes-SE-AE.zip --clobber
