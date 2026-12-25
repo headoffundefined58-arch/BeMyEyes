@@ -19,7 +19,7 @@ Skyrim SE / AE 的 SKSE 第一人称固定摄像机插件（C++23 / CommonLibSSE
 | 无 MCM / 无 SKSE 菜单 | 纯 INI 配置：`SKSE/Plugins/BeMyEyes.ini` |
 | 与其他第一人称相机模组冲突时自动关闭 | 启动时用 `GetModuleHandleW` 检测已加载模块（`ImprovedCameraSE.dll`、`FirstPersonPlugin.dll`/`IFPV`、`EnhancedCamera` 等，可配置）。命中则完全不挂钩相机，进游戏弹出提示并写日志 |
 
-> SmoothCam 是第三人称镜头模组，不在冲突名单内，不会导致本插件停用，也不会被本插件修改。
+> SmoothCam 是第三人称镜头模组，不在冲突名单内。本插件通过 SmoothCam 公开 Mod API（`SmoothCamAPI.h`，V3）在 `kPostPostLoad` 申请接口：进入第一人称时调用 `RequestCameraControl` 接管相机控制并让 SmoothCam 的第三人称插值器保持后台更新，退出第一人称时 `ReleaseCameraControl` 交还，因此可共存且切换回第三人称无跳变。
 
 ## 安装
 

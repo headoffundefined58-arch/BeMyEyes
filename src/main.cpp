@@ -5,6 +5,7 @@
 
 #include "CameraController.h"
 #include "Settings.h"
+#include "SmoothCamAPI.h"
 
 #include "RE/Skyrim.h"
 #include "SKSE/SKSE.h"
@@ -88,6 +89,24 @@ namespace
 
 		try {
 			switch (a_message->type) {
+			case SKSE::MessagingInterface::kPostLoad:
+				{
+					if (auto* messaging = SKSE::GetMessagingInterface()) {
+						SmoothCamAPI::RegisterInterfaceLoaderCallback(messaging, [](void* a_interface, SmoothCamAPI::InterfaceVersion a_version) {
+							BME::CameraController::Get().SetSmoothCamInterface(a_interface, a_version);
+						});
+					}
+					break;
+				}
+			case SKSE::MessagingInterface::kPostPostLoad:
+				{
+					if (auto* messaging = SKSE::GetMessagingInterface()) {
+						if (SmoothCamAPI::RequestInterface(messaging)) {
+							SKSE::log::info("[BeMyEyes] requested SmoothCam API interface");
+						}
+					}
+					break;
+				}
 			case SKSE::MessagingInterface::kDataLoaded:
 				{
 					const bool conflict = DetectConflicts();

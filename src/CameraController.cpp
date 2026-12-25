@@ -136,8 +136,56 @@ namespace BME
 		return installed_;
 	}
 
+	void CameraController::SetSmoothCamInterface(void* a_interface, SmoothCamAPI::InterfaceVersion a_version)
+	{
+		ReleaseSmoothCamControl();
+		smoothCam_ = static_cast<SmoothCamAPI::IVSmoothCam1*>(a_interface);
+		smoothCamVersion_ = a_version;
+		if (smoothCam_) {
+			SKSE::log::info("[BeMyEyes] SmoothCam API acquired (version={}, thread={})",
+				static_cast<int>(a_version), smoothCam_->GetSmoothCamThreadId());
+		}
+	}
+
+	void CameraController::ReleaseSmoothCamControl()
+	{
+		if (smoothCam_ && smoothCamControl_) {
+			smoothCam_->ReleaseCameraControl(SKSE::GetPluginHandle());
+			smoothCamControl_ = false;
+		}
+	}
+
+	void CameraController::SyncSmoothCamControl(bool a_firstPerson)
+	{
+		if (!smoothCam_ || disabledByConflict_ || !settings_.enabled) {
+			ReleaseSmoothCamControl();
+			return;
+		}
+		const auto handle = SKSE::GetPluginHandle();
+		if (!a_firstPerson) {
+			if (smoothCamControl_) {
+				smoothCam_->ReleaseCameraControl(handle);
+				smoothCamControl_ = false;
+			}
+			return;
+		}
+		if (smoothCamControl_) {
+			return;
+		}
+		const auto result = smoothCam_->RequestCameraControl(handle);
+		if (result == SmoothCamAPI::APIResult::OK || result == SmoothCamAPI::APIResult::AlreadyGiven) {
+			smoothCamControl_ = true;
+			// Keep SmoothCam's third-person interpolators warm so handing back is seamless.
+			if (smoothCamVersion_ >= SmoothCamAPI::InterfaceVersion::V2) {
+				static_cast<SmoothCamAPI::IVSmoothCam2*>(smoothCam_)->RequestInterpolatorUpdates(handle, true);
+			}
+			SKSE::log::info("[BeMyEyes] SmoothCam camera control acquired");
+		}
+	}
+
 	void CameraController::ResetRuntimeState()
 	{
+		ReleaseSmoothCamControl();
 		hasPos_ = false;
 		hasFov_ = false;
 		hasTime_ = false;
@@ -153,6 +201,7 @@ namespace BME
 	void CameraController::PostCameraUpdate(RE::TESCamera* a_camera)
 	{
 		if (!a_camera || !installed_ || disabledByConflict_ || !settings_.enabled) {
+			ReleaseSmoothCamControl();
 			return;
 		}
 
@@ -164,6 +213,7 @@ namespace BME
 
 		auto* currentState = playerCamera->currentState.get();
 		const bool inFirstPerson = currentState && currentState->id == RE::CameraStates::kFirstPerson;
+		SyncSmoothCamControl(inFirstPerson);
 		if (!inFirstPerson) {
 			RestoreBody(player);
 			hasPos_ = false;

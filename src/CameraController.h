@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Settings.h"
+#include "SmoothCamAPI.h"
 #include "RE/Skyrim.h"
 
 #include <chrono>
@@ -23,6 +24,9 @@ namespace BME
 		bool IsDisabledByConflict() const { return disabledByConflict_; }
 		bool IsInstalled() const { return installed_; }
 
+		void SetSmoothCamInterface(void* a_interface, SmoothCamAPI::InterfaceVersion a_version);
+		void ReleaseSmoothCamControl();
+
 		void ResetRuntimeState();
 
 		// Called right after PlayerCamera's internal TESCamera::Update() call.
@@ -38,6 +42,7 @@ namespace BME
 		float       ComputeEyeHeight(RE::PlayerCharacter* a_player) const;
 		float       ComputeDarkness(RE::PlayerCharacter* a_player) const;
 		bool        ComputeRotation(RE::FirstPersonState* a_state, RE::PlayerCharacter* a_player, RE::NiMatrix3& a_out) const;
+		void        SyncSmoothCamControl(bool a_firstPerson);
 
 		struct SavedNode
 		{
@@ -63,6 +68,11 @@ namespace BME
 		SavedNode       head_{};
 		SavedNode       leftArm_{};
 		SavedNode       rightArm_{};
+
+		// SmoothCam mod API (camera control handoff while in first person).
+		SmoothCamAPI::IVSmoothCam1*       smoothCam_{ nullptr };
+		SmoothCamAPI::InterfaceVersion    smoothCamVersion_{ SmoothCamAPI::InterfaceVersion::V1 };
+		bool                              smoothCamControl_{ false };
 
 		// Debug counters.
 		std::uint64_t frameCount_{ 0 };
