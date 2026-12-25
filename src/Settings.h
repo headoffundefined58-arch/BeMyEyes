@@ -39,7 +39,7 @@ namespace BME
 		float headRadiusForward    = 9.5f;
 		float headRadiusUp         = 12.5f;
 		float torsoRadius          = 13.0f;
-		float maxCollisionPush     = 20.0f;
+		float maxCollisionPush     = 8.0f;
 
 		// ---- Environment light ----
 		float interiorBrightRef = 150.0f;
