@@ -5,6 +5,7 @@
 #include "RE/Skyrim.h"
 
 #include <chrono>
+#include <vector>
 
 namespace BME
 {
@@ -36,11 +37,10 @@ namespace BME
 		CameraController() = default;
 
 		void        ApplyBodyVisibility(RE::PlayerCharacter* a_player, RE::NiNode* a_body);
+		void        AlignBodyToCamera(RE::PlayerCharacter* a_player, RE::NiNode* a_body, const RE::NiPoint3& a_cameraPos);
 		void        RestoreBody(RE::PlayerCharacter* a_player);
 		void        ResetBodyCache();
 		RE::NiAVObject* FindInBody(RE::NiNode* a_body, const char* const* a_candidates, std::size_t a_count) const;
-		float       ComputeEyeZ(RE::PlayerCharacter* a_player, float a_actorZ) const;
-		float       GetHighHeelsOffset(RE::PlayerCharacter* a_player) const;
 		float       ComputeDarkness(RE::PlayerCharacter* a_player) const;
 		bool        ComputeRotation(RE::FirstPersonState* a_state, RE::PlayerCharacter* a_player, RE::NiMatrix3& a_out) const;
 		void        SyncSmoothCamControl(bool a_firstPerson);
@@ -71,6 +71,13 @@ namespace BME
 		SavedNode       rightArm_{};
 		RE::NiAVObject* eye_{ nullptr };
 		bool            eyeSearched_{ false };
+		bool            bodyTranslated_{ false };
+		RE::NiAVObject* bodyNode_{ nullptr };
+		RE::NiPoint3    bodyOriginalTranslate_{};
+		RE::CameraState lastStableState_{ RE::CameraStates::kThirdPerson };
+		RE::NiAVObject* fpEye_{ nullptr };
+		bool            fpEyeSearched_{ false };
+		std::vector<SavedNode> headAttachments_{};
 
 		// SmoothCam mod API (camera control handoff while in first person).
 		SmoothCamAPI::IVSmoothCam1*       smoothCam_{ nullptr };
