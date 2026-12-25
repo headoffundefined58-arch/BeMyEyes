@@ -390,7 +390,7 @@ namespace BME
 		float pushOut = 0.0f;
 		const RE::NiPoint3 cameraPosition = ResolveBodyCollision(player, bodyNode, rawAnchor, rotation, pushOut);
 
-		// ---- first-person arms/weapon stay glued to the gimbal view ----
+		// ---- ensure first-person arms/weapon stay visible ----
 		SyncFirstPersonModel(player, cameraPosition);
 
 		// ---- FOV: fixed 115 base sector, per-race, light/eye adaptation ----
@@ -428,7 +428,7 @@ namespace BME
 			}
 		}
 
-		// ---- commit gimbal transform ----
+		// ---- commit native eye transform ----
 		cameraRoot->local.rotate = rotation;
 		cameraRoot->local.translate = cameraPosition;
 		RE::NiUpdateData updateData{};
@@ -703,9 +703,10 @@ namespace BME
 
 	void CameraController::SyncFirstPersonModel(RE::PlayerCharacter* a_player, const RE::NiPoint3& a_cameraPos)
 	{
-		// Bind vanilla first-person arms/weapon to the gimbal anchor so first-person
-		// action animations never drift away from the view. The third-person body stays
-		// at its real world position, keeping its own animations/world alignment intact.
+		(void)a_cameraPos;
+		// The engine already binds the first-person arms/weapon to the native eye
+		// camera. Never rewrite their transform: doing so detaches action animations
+		// from the view. Only make sure the FP model is not hidden.
 		auto* fp3D = a_player->Get3D(true);
 		auto* fpNode = fp3D ? fp3D->AsNode() : nullptr;
 		if (!fpNode) {
@@ -717,15 +718,6 @@ namespace BME
 		}
 		fpNode->fadeAmount = 1.0f;
 		fpNode->GetFlags().reset(RE::NiAVObject::Flag::kHidden);
-
-		const RE::NiPoint3 local = fpNode->parent ?
-			(fpNode->parent->world.Invert() * a_cameraPos) : a_cameraPos;
-		if (std::isfinite(local.x) && std::isfinite(local.y) && std::isfinite(local.z)) {
-			fpNode->local.translate = local;
-			RE::NiUpdateData updateData{};
-			updateData.flags = RE::NiUpdateData::Flag::kDirty;
-			fpNode->Update(updateData);
-		}
 	}
 
 	RE::NiPoint3 CameraController::ResolveBodyCollision(RE::PlayerCharacter* a_player, RE::NiNode* a_body,
