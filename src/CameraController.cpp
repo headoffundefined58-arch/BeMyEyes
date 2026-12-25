@@ -53,17 +53,20 @@ namespace BME
 				x = y = z = 0.0f;
 			}
 
-			RE::NiMatrix3 m;
-			m.entry[0][0] = 1.0f - 2.0f * (y * y + z * z);
-			m.entry[0][1] = 2.0f * (x * y + w * z);
-			m.entry[0][2] = 2.0f * (x * z - w * y);
-			m.entry[1][0] = 2.0f * (x * y - w * z);
-			m.entry[1][1] = 1.0f - 2.0f * (x * x + z * z);
-			m.entry[1][2] = 2.0f * (y * z + w * x);
-			m.entry[2][0] = 2.0f * (x * z + w * y);
-			m.entry[2][1] = 2.0f * (y * z - w * x);
-			m.entry[2][2] = 1.0f - 2.0f * (x * x + y * y);
-			return m;
+		// Skyrim stores NiMatrix3 in row-vector (transpose) convention.
+		// FirstPersonState::Update writes this exact matrix into cameraRoot->local.rotate.
+		// The standard right-handed formula is the transpose and inverts both yaw and pitch.
+		RE::NiMatrix3 m;
+		m.entry[0][0] = 1.0f - 2.0f * (y * y + z * z);
+		m.entry[0][1] = 2.0f * (x * y - w * z);
+		m.entry[0][2] = 2.0f * (x * z + w * y);
+		m.entry[1][0] = 2.0f * (x * y + w * z);
+		m.entry[1][1] = 1.0f - 2.0f * (x * x + z * z);
+		m.entry[1][2] = 2.0f * (y * z - w * x);
+		m.entry[2][0] = 2.0f * (x * z - w * y);
+		m.entry[2][1] = 2.0f * (y * z + w * x);
+		m.entry[2][2] = 1.0f - 2.0f * (x * x + y * y);
+		return m;
 		}
 
 		// Depth-limited recursive search so a malformed graph can never recurse forever.
@@ -97,7 +100,11 @@ namespace BME
 		const char* const kHeadNames[] = {
 			"NPC Head [Head]",
 			"NPC Head",
-			"Head [Head]"
+			"Head [Head]",
+			"NPCHead",
+			"Head",
+			"Hair [Hair]",
+			"Hair"
 		};
 		const char* const kLeftArmNames[] = {
 			"NPC L UpperArm [LUar]",
@@ -321,7 +328,7 @@ namespace BME
 		// ---- near plane: pull closer when looking down to avoid body/near clipping ----
 		if (settings_.adjustNearPlane && cameraRoot->children.size() > 0) {
 			if (auto* niCamera = reinterpret_cast<RE::NiCamera*>(cameraRoot->children[0].get())) {
-				const float forwardZ = rotation.entry[2][1];  // camera local +Y is forward
+				const float forwardZ = rotation.entry[1][2];  // row-vector: camera local +Y maps to row 1
 				const float lookingDown = std::clamp(-forwardZ, 0.0f, 1.0f);
 				const float nearDist = settings_.nearDefault + (settings_.nearLookingDown - settings_.nearDefault) * (lookingDown * lookingDown);
 				niCamera->GetRuntimeData2().viewFrustum.fNear = nearDist;
@@ -366,16 +373,17 @@ namespace BME
 			return;
 		}
 		const auto* current3D = a_player ? a_player->Get3D(false) : nullptr;
+		auto restoreNode = [](SavedNode& a_saved) {
+			if (!a_saved.node) {
+				return;
+			}
+			a_saved.node->local.scale = a_saved.originalScale;
+			a_saved.node->GetFlags().reset(RE::NiAVObject::Flag::kHidden);
+		};
 		if (current3D == body3D_) {
-			if (head_.node) {
-				head_.node->local.scale = head_.originalScale;
-			}
-			if (leftArm_.node) {
-				leftArm_.node->local.scale = leftArm_.originalScale;
-			}
-			if (rightArm_.node) {
-				rightArm_.node->local.scale = rightArm_.originalScale;
-			}
+			restoreNode(head_);
+			restoreNode(leftArm_);
+			restoreNode(rightArm_);
 		}
 		ResetBodyCache();
 	}
@@ -404,11 +412,15 @@ namespace BME
 				return;
 			}
 			if (a_hide) {
+				a_saved.node->GetFlags().set(RE::NiAVObject::Flag::kHidden);
 				if (a_saved.node->local.scale > 0.0015f) {
 					a_saved.node->local.scale = 0.001f;
 				}
-			} else if (a_saved.node->local.scale < 0.0015f) {
-				a_saved.node->local.scale = a_saved.originalScale;
+			} else {
+				a_saved.node->GetFlags().reset(RE::NiAVObject::Flag::kHidden);
+				if (a_saved.node->local.scale < 0.0015f) {
+					a_saved.node->local.scale = a_saved.originalScale;
+				}
 			}
 		};
 
