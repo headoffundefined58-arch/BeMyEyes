@@ -101,10 +101,17 @@ namespace BME
 			"NPC Head [Head]",
 			"NPC Head",
 			"Head [Head]",
+			"Bip01 Head",
+			"HEAD",
 			"NPCHead",
 			"Head",
+			"NPC Neck [Neck]",
 			"Hair [Hair]",
 			"Hair"
+		};
+		const char* const kEyeNames[] = {
+			"NPCEyeBone",
+			"NPC EyeBrow"
 		};
 		const char* const kLeftArmNames[] = {
 			"NPC L UpperArm [LUar]",
@@ -198,10 +205,7 @@ namespace BME
 		hasTime_ = false;
 		smoothZ_ = 0.0f;
 		fovCurrent_ = settings_.baseFOV;
-		body3D_ = nullptr;
-		head_ = {};
-		leftArm_ = {};
-		rightArm_ = {};
+		ResetBodyCache();
 		frameCount_ = 0;
 	}
 
@@ -279,16 +283,16 @@ namespace BME
 			return;
 		}
 
-		// ---- position: fixed on the actor's capsule axis at the eye height ----
+		// ---- position: fixed on the actor's capsule axis at the skeleton's eye height ----
 		const auto position = player->GetPosition();
-		const float eyeHeight = ComputeEyeHeight(player);
+		const float targetEyeZ = ComputeEyeZ(player, position.z);
 
 		bool jumping = false;
 		if (auto* controller = player->GetCharController()) {
 			jumping = controller->flags.all(RE::CHARACTER_FLAGS::kJumping);
 		}
 
-		const float targetZ = position.z + eyeHeight + (jumping ? settings_.jumpEyeOffset : 0.0f);
+		const float targetZ = targetEyeZ + (jumping ? settings_.jumpEyeOffset : 0.0f);
 		if (!hasPos_) {
 			smoothZ_ = targetZ;
 			hasPos_ = true;
@@ -344,8 +348,8 @@ namespace BME
 		cameraRoot->Update(updateData);
 
 		if (settings_.debugLog && (frameCount_ % 120) == 0) {
-			SKSE::log::info("[BeMyEyes] fp pos=({:.1f},{:.1f},{:.1f}) z={:.2f} eye={:.2f} jump={} fov={:.2f} target={:.2f} dark={:.2f}",
-				cameraPosition.x, cameraPosition.y, cameraPosition.z, position.z, eyeHeight, jumping, fovCurrent_, targetFov, darkness);
+			SKSE::log::info("[BeMyEyes] fp pos=({:.1f},{:.1f},{:.1f}) actorZ={:.2f} eyeZ={:.2f} eyeBone={} jump={} fov={:.2f} target={:.2f} dark={:.2f}",
+				cameraPosition.x, cameraPosition.y, cameraPosition.z, position.z, targetEyeZ, eye_ ? 1 : 0, jumping, fovCurrent_, targetFov, darkness);
 		}
 	}
 
@@ -365,6 +369,8 @@ namespace BME
 		head_ = {};
 		leftArm_ = {};
 		rightArm_ = {};
+		eye_ = nullptr;
+		eyeSearched_ = false;
 	}
 
 	void CameraController::RestoreBody(RE::PlayerCharacter* a_player)
@@ -429,17 +435,58 @@ namespace BME
 			applyHide(leftArm_, kLeftArmNames, ArrayCount(kLeftArmNames), settings_.hideThirdPersonArms);
 			applyHide(rightArm_, kRightArmNames, ArrayCount(kRightArmNames), settings_.hideThirdPersonArms);
 		}
+
+		if (!eyeSearched_) {
+			eyeSearched_ = true;
+			eye_ = FindInBody(a_body, kEyeNames, ArrayCount(kEyeNames));
+		}
 	}
 
-	float CameraController::ComputeEyeHeight(RE::PlayerCharacter* a_player) const
+	float CameraController::GetHighHeelsOffset(RE::PlayerCharacter* a_player) const
 	{
+		const auto& biped = a_player->GetBiped(false);
+		if (!biped) {
+			return 0.0f;
+		}
+		auto* feetObject = biped->objects[RE::BIPED_OBJECTS::kFeet].partClone.get();
+		auto* feetNode = feetObject ? feetObject->AsNode() : nullptr;
+		if (!feetNode) {
+			return 0.0f;
+		}
+		for (std::uint32_t i = 0; i < feetNode->children.size(); ++i) {
+			auto* child = feetNode->children[i].get();
+			if (child && child->HasExtraData("HH_OFFSET")) {
+				if (auto* extra = child->GetExtraData<RE::NiFloatExtraData>("HH_OFFSET")) {
+					return extra->value;
+				}
+			}
+		}
+		return 0.0f;
+	}
+
+	float CameraController::ComputeEyeZ(RE::PlayerCharacter* a_player, float a_actorZ) const
+	{
+		// Community-validated eye position (ImprovedCameraSE): the skeleton's NPCEyeBone
+		// world position already encodes race height, crouch, sit, swim, jump and high heels,
+		// and is immune to bounding-box inflation from hats, ears, hair or wings.
+		// Our positionSmooth filter removes the walking head bob on top of it.
+		// Compute from the head pivot plus the unscaled eye-bone offset: our head-hiding
+		// scale would otherwise shrink eye_->world.translate down onto the head pivot.
+		if (eye_ && head_.node && body3D_) {
+			const float eyeOffset = eye_->local.translate.z * head_.originalScale * body3D_->world.scale;
+			const float eyeZ = head_.node->world.translate.z + eyeOffset;
+			if (std::isfinite(eyeZ) && eyeZ > a_actorZ + 20.0f && eyeZ < a_actorZ + 400.0f) {
+				return eyeZ;
+			}
+		}
+
+		// Fallback when no eye bone is available (transformations, custom skeletons).
 		float height = a_player->GetHeight();
 		if (!(height > 1.0f) || height > 2000.0f) {
 			height = 128.0f;
 		}
 
 		float eye = height * settings_.eyeHeightRatio;
-
 		if (auto* actorState = a_player->AsActorState()) {
 			const auto sit = actorState->GetSitSleepState();
 			if (sit == RE::SIT_SLEEP_STATE::kIsSitting || sit == RE::SIT_SLEEP_STATE::kWantToStand) {
@@ -450,8 +497,7 @@ namespace BME
 				eye *= settings_.sneakEyeRatio;
 			}
 		}
-
-		return std::clamp(eye, settings_.eyeHeightMin, settings_.eyeHeightMax);
+		return a_actorZ + std::clamp(eye, settings_.eyeHeightMin, settings_.eyeHeightMax) + GetHighHeelsOffset(a_player);
 	}
 
 	float CameraController::ComputeDarkness(RE::PlayerCharacter* a_player) const

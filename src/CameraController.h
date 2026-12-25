@@ -39,7 +39,8 @@ namespace BME
 		void        RestoreBody(RE::PlayerCharacter* a_player);
 		void        ResetBodyCache();
 		RE::NiAVObject* FindInBody(RE::NiNode* a_body, const char* const* a_candidates, std::size_t a_count) const;
-		float       ComputeEyeHeight(RE::PlayerCharacter* a_player) const;
+		float       ComputeEyeZ(RE::PlayerCharacter* a_player, float a_actorZ) const;
+		float       GetHighHeelsOffset(RE::PlayerCharacter* a_player) const;
 		float       ComputeDarkness(RE::PlayerCharacter* a_player) const;
 		bool        ComputeRotation(RE::FirstPersonState* a_state, RE::PlayerCharacter* a_player, RE::NiMatrix3& a_out) const;
 		void        SyncSmoothCamControl(bool a_firstPerson);
@@ -68,6 +69,8 @@ namespace BME
 		SavedNode       head_{};
 		SavedNode       leftArm_{};
 		SavedNode       rightArm_{};
+		RE::NiAVObject* eye_{ nullptr };
+		bool            eyeSearched_{ false };
 
 		// SmoothCam mod API (camera control handoff while in first person).
 		SmoothCamAPI::IVSmoothCam1*       smoothCam_{ nullptr };
