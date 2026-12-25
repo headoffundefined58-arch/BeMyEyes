@@ -13,7 +13,7 @@ namespace BME
 		bool  showBody              = true;
 		bool  hideHead              = true;
 		bool  hideThirdPersonArms   = true;
-		bool  zeroAnimationSway     = true;
+		bool  zeroAnimationSway     = false;
 		bool  adjustNearPlane       = true;
 		bool  disableAutoVanity     = true;
 		bool  debugLog              = false;
