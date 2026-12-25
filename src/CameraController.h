@@ -42,6 +42,9 @@ namespace BME
 		void            RestoreBody(RE::PlayerCharacter* a_player);
 		void            ResetBodyCache();
 		RE::NiAVObject* FindInBody(RE::NiNode* a_body, const char* const* a_candidates, std::size_t a_count) const;
+		RE::NiAVObject* FindHeadNode(RE::NiNode* a_body) const;
+		void            HideSubtree(RE::NiAVObject* a_node);
+		void            DumpBodyNodesOnce(RE::NiNode* a_body);
 		RE::NiPoint3    ResolveBodyCollision(RE::PlayerCharacter* a_player, RE::NiNode* a_body,
 		                                     const RE::NiPoint3& a_cam, const RE::NiMatrix3& a_viewRot,
 		                                     float& a_pushOut) const;
@@ -64,11 +67,8 @@ namespace BME
 		// Reused per-frame state (game main thread only).
 		bool                                  hasTime_{ false };
 		std::chrono::steady_clock::time_point lastTime_{};
-		bool                                  hasGimbal_{ false };
 		bool                                  hasFov_{ false };
 		float                                 fovCurrent_{ 115.0f };
-		RE::NiPoint3                          gimbalPos_{};
-		RE::NiQuaternion                      gimbalQuat_{ 1.0f, 0.0f, 0.0f, 0.0f };
 
 		// Third-person body cache (never translated: keeps animation/world alignment intact).
 		RE::NiAVObject* body3D_{ nullptr };
@@ -80,6 +80,8 @@ namespace BME
 		RE::NiAVObject* eye_{ nullptr };
 		bool            eyeSearched_{ false };
 		std::unordered_map<RE::NiAVObject*, float> hiddenAttachments_{};
+		std::unordered_map<RE::NiAVObject*, float> hiddenSubtree_{};
+		bool            dumpedBodyNodes_{ false };
 
 		// First-person arms/weapon model cache (aligned to the gimbal camera).
 		RE::NiAVObject* fp3D_{ nullptr };

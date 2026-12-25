@@ -18,28 +18,25 @@ namespace BME
 		bool  disableAutoVanity     = true;
 		bool  debugLog              = false;
 
-		// ---- Camera / gimbal ----
+		// ---- Camera (native eye position / rotation: zero input latency) ----
 		float baseFOV          = 115.0f;
 		float minFOV           = 95.0f;
 		float maxFOV           = 130.0f;
 		float lightFOVRange    = 4.0f;   // dark -> +range, bright -> -range
-		float adaptSpeed       = 1.2f;   // eye adaptation, 1/s
+		float adaptSpeed       = 1.2f;   // eye adaptation, 1/s (FOV only)
 		float eyeHeightRatio   = 0.925f;
 		float sneakEyeRatio    = 0.62f;
 		float swimEyeRatio     = 0.80f;
 		float sitEyeRatio      = 0.55f;
 		float jumpEyeOffset    = 0.0f;
-		float positionSmooth   = 18.0f;  // gimbal translation damping, 1/s
-		float jumpSmooth       = 30.0f;  // airborne damping, 1/s
-		float rotSmooth        = 28.0f;  // gimbal rotation damping, 1/s
 		float eyeHeightMin     = 20.0f;
 		float eyeHeightMax     = 400.0f;
 
 		// ---- Body collision shell ----
 		bool  bodyCollision        = true;
-		float bodyCollisionMargin  = 3.0f;
+		float bodyCollisionMargin  = 2.0f;
 		float headRadiusSide       = 11.0f;
-		float headRadiusForward    = 11.5f;
+		float headRadiusForward    = 9.5f;
 		float headRadiusUp         = 12.5f;
 		float torsoRadius          = 13.0f;
 		float maxCollisionPush     = 20.0f;

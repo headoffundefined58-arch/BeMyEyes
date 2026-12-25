@@ -4,10 +4,12 @@
 #include "SKSE/SKSE.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstring>
 #include <exception>
 #include <iterator>
+#include <string>
 #include <string_view>
 
 namespace BME
@@ -33,39 +35,6 @@ namespace BME
 			} catch (...) {
 				// Never let an exception escape into the engine.
 			}
-		}
-
-		RE::NiQuaternion SlerpQuat(const RE::NiQuaternion& a, const RE::NiQuaternion& b, float t)
-		{
-			float dot = a.w * b.w + a.x * b.x + a.y * b.y + a.z * b.z;
-			RE::NiQuaternion end = b;
-			if (dot < 0.0f) {
-				end = { -b.w, -b.x, -b.y, -b.z };
-				dot = -dot;
-			}
-			if (dot > 0.9995f) {
-				RE::NiQuaternion r{
-					a.w + (end.w - a.w) * t,
-					a.x + (end.x - a.x) * t,
-					a.y + (end.y - a.y) * t,
-					a.z + (end.z - a.z) * t
-				};
-				const float len = std::sqrt(r.w * r.w + r.x * r.x + r.y * r.y + r.z * r.z);
-				if (len > 1e-6f) {
-					r.w /= len; r.x /= len; r.y /= len; r.z /= len;
-				}
-				return r;
-			}
-			const float theta = std::acos(std::clamp(dot, -1.0f, 1.0f));
-			const float sinTheta = std::sin(theta);
-			const float w1 = std::sin((1.0f - t) * theta) / sinTheta;
-			const float w2 = std::sin(t * theta) / sinTheta;
-			return {
-				a.w * w1 + end.w * w2,
-				a.x * w1 + end.x * w2,
-				a.y * w1 + end.y * w2,
-				a.z * w1 + end.z * w2
-			};
 		}
 
 		RE::NiMatrix3 QuatToMatrix(const RE::NiQuaternion& a_q)
@@ -101,28 +70,21 @@ namespace BME
 			return m;
 		}
 
-		// Gimbal orientation lock: force zero roll, level horizon, keep yaw/pitch.
-		RE::NiMatrix3 LockGimbalRoll(const RE::NiMatrix3& a_m)
+		std::string LowerAscii(const char* a_str)
 		{
-			RE::NiPoint3 forward{ a_m.entry[1][0], a_m.entry[1][1], a_m.entry[1][2] };
-			if (forward.Unitize() < 1e-4f) {
-				return a_m;
+			std::string out = a_str ? a_str : "";
+			for (auto& c : out) {
+				c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
 			}
-			const RE::NiPoint3 worldUp{ 0.0f, 0.0f, 1.0f };
-			RE::NiPoint3 right = forward.Cross(worldUp);
-			if (right.Unitize() < 1e-3f) {
-				// Looking nearly straight up/down: preserve yaw from the source matrix.
-				right = { a_m.entry[0][0], a_m.entry[0][1], 0.0f };
-				if (right.Unitize() < 1e-3f) {
-					return a_m;
-				}
-			}
-			const RE::NiPoint3 up = right.Cross(forward);
-			RE::NiMatrix3 out;
-			out.entry[0][0] = right.x; out.entry[0][1] = right.y; out.entry[0][2] = right.z;
-			out.entry[1][0] = forward.x; out.entry[1][1] = forward.y; out.entry[1][2] = forward.z;
-			out.entry[2][0] = up.x; out.entry[2][1] = up.y; out.entry[2][2] = up.z;
 			return out;
+		}
+
+		bool NameContains(RE::NiAVObject* a_node, const char* a_needle)
+		{
+			if (!a_node) {
+				return false;
+			}
+			return LowerAscii(a_node->name.c_str()).find(a_needle) != std::string::npos;
 		}
 
 		RE::NiPoint3 PushOutOfEllipsoid(const RE::NiPoint3& a_point, const RE::NiPoint3& a_center,
@@ -307,7 +269,6 @@ namespace BME
 	void CameraController::ResetRuntimeState()
 	{
 		ReleaseSmoothCamControl();
-		hasGimbal_ = false;
 		hasFov_ = false;
 		hasTime_ = false;
 		fovCurrent_ = settings_.baseFOV;
@@ -356,7 +317,6 @@ namespace BME
 		SyncSmoothCamControl(inFirstPerson);
 		if (!inFirstPerson) {
 			RestoreBody(player);
-			hasGimbal_ = false;
 			return;
 		}
 
@@ -402,23 +362,16 @@ namespace BME
 		// ---- body visibility (see your own body in first person) ----
 		ApplyBodyVisibility(player, bodyNode);
 
-		// ---- gimbal rotation: pure look yaw/pitch, zero roll, damped ----
+		// ---- native first-person rotation: zero latency, no smoothing, no artificial roll ----
 		RE::NiQuaternion targetQuat{ 1.0f, 0.0f, 0.0f, 0.0f };
 		if (!ComputeRotation(fpState, player, targetQuat)) {
 			return;
 		}
-		if (!hasGimbal_) {
-			gimbalQuat_ = targetQuat;
-		} else {
-			const float rotAlpha = 1.0f - std::exp(-settings_.rotSmooth * dt);
-			gimbalQuat_ = SlerpQuat(gimbalQuat_, targetQuat, rotAlpha);
-		}
-		RE::NiMatrix3 rotation = LockGimbalRoll(QuatToMatrix(gimbalQuat_));
+		const RE::NiMatrix3 rotation = QuatToMatrix(targetQuat);
 
-		// ---- gimbal translation anchor ----
-		// FirstPersonState::Update computes the character-driven eye position from the
-		// actor's root motion (height, crouch, sit, swim, jump, high heels). We use it as
-		// the gimbal mount and damp it to remove head-bob / step / landing shake.
+		// ---- native first-person eye position (driven by engine root motion) ----
+		// FirstPersonState::Update already follows height, crouch, sit, swim, jump and
+		// high heels. Using it verbatim keeps look/movement response instantaneous.
 		const auto actorPos = player->GetPosition();
 		RE::NiPoint3 rawAnchor = cameraRoot->local.translate;
 		if (!std::isfinite(rawAnchor.x) || !std::isfinite(rawAnchor.y) || !std::isfinite(rawAnchor.z)) {
@@ -433,18 +386,9 @@ namespace BME
 			rawAnchor.z += settings_.jumpEyeOffset;
 		}
 
-		if (!hasGimbal_ || (rawAnchor - gimbalPos_).Length() > 150.0f) {
-			gimbalPos_ = rawAnchor;  // first frame or teleport: snap
-			hasGimbal_ = true;
-		} else {
-			const float rate = jumping ? settings_.jumpSmooth : settings_.positionSmooth;
-			const float alpha = 1.0f - std::exp(-rate * dt);
-			gimbalPos_ += (rawAnchor - gimbalPos_) * alpha;
-		}
-
 		// ---- body collision shell: keep the camera outside the body mesh ----
 		float pushOut = 0.0f;
-		const RE::NiPoint3 cameraPosition = ResolveBodyCollision(player, bodyNode, gimbalPos_, rotation, pushOut);
+		const RE::NiPoint3 cameraPosition = ResolveBodyCollision(player, bodyNode, rawAnchor, rotation, pushOut);
 
 		// ---- first-person arms/weapon stay glued to the gimbal view ----
 		SyncFirstPersonModel(player, cameraPosition);
@@ -510,6 +454,102 @@ namespace BME
 		return nullptr;
 	}
 
+	RE::NiAVObject* CameraController::FindHeadNode(RE::NiNode* a_body) const
+	{
+		if (!a_body) {
+			return nullptr;
+		}
+		if (auto* exact = FindInBody(a_body, kHeadNames, ArrayCount(kHeadNames))) {
+			return exact;
+		}
+		// Fuzzy fallback: modded / non-human skeletons may rename the head node.
+		auto fuzzy = [](auto&& self, RE::NiNode* a_node, int a_depth) -> RE::NiAVObject* {
+			if (!a_node || a_depth > 96) {
+				return nullptr;
+			}
+			const auto name = LowerAscii(a_node->name.c_str());
+			if (name.find("[head]") != std::string::npos ||
+			    name.find("npc head") != std::string::npos ||
+			    name == "head" || name == "npchead") {
+				return a_node;
+			}
+			for (std::uint32_t i = 0; i < a_node->children.size(); ++i) {
+				auto* child = a_node->children[i].get();
+				if (auto* found = self(self, child ? child->AsNode() : nullptr, a_depth + 1)) {
+					return found;
+				}
+			}
+			return nullptr;
+		};
+		if (auto* found = fuzzy(fuzzy, a_body, 0)) {
+			return found;
+		}
+		// Last resort: walk up from the eye bone.
+		if (auto* eyeNode = FindNodeRecursive(a_body, "NPCEyeBone", 0)) {
+			for (RE::NiAVObject* p = eyeNode->parent; p; p = p->parent) {
+				if (NameContains(p, "head")) {
+					return p;
+				}
+			}
+		}
+		return nullptr;
+	}
+
+	void CameraController::HideSubtree(RE::NiAVObject* a_node)
+	{
+		if (!a_node) {
+			return;
+		}
+		auto visit = [&](auto&& self, RE::NiAVObject* a_cur, int a_depth) -> void {
+			if (!a_cur || a_depth > 96) {
+				return;
+			}
+			if (hiddenSubtree_.find(a_cur) == hiddenSubtree_.end()) {
+				hiddenSubtree_.emplace(a_cur, a_cur->local.scale);
+			}
+			a_cur->GetFlags().set(RE::NiAVObject::Flag::kHidden);
+			if (a_cur->local.scale > 0.0015f) {
+				a_cur->local.scale = 0.001f;
+			}
+			if (auto* node = a_cur->AsNode()) {
+				for (std::uint32_t i = 0; i < node->children.size(); ++i) {
+					self(self, node->children[i].get(), a_depth + 1);
+				}
+			}
+		};
+		visit(visit, a_node, 0);
+	}
+
+	void CameraController::DumpBodyNodesOnce(RE::NiNode* a_body)
+	{
+		if (!settings_.debugLog || dumpedBodyNodes_) {
+			return;
+		}
+		dumpedBodyNodes_ = true;
+		std::uint32_t total = 0;
+		auto visit = [&](auto&& self, RE::NiNode* a_node, int a_depth) -> void {
+			if (!a_node || a_depth > 96 || total >= 160) {
+				return;
+			}
+			const auto name = LowerAscii(a_node->name.c_str());
+			if (total < 40 || name.find("head") != std::string::npos ||
+			    name.find("eye") != std::string::npos || name.find("hair") != std::string::npos ||
+			    name.find("ear") != std::string::npos || name.find("spine") != std::string::npos) {
+				SKSE::log::info("[BeMyEyes] node[{}] '{}' depth={} scale={:.4f}",
+					total, a_node->name.c_str(), a_depth, a_node->local.scale);
+			}
+			++total;
+			for (std::uint32_t i = 0; i < a_node->children.size(); ++i) {
+				auto* child = a_node->children[i].get();
+				if (child) {
+					self(self, child->AsNode(), a_depth + 1);
+				}
+			}
+		};
+		visit(visit, a_body, 0);
+		SKSE::log::info("[BeMyEyes] body node dump complete, total={}", total);
+	}
+
 	void CameraController::ResetBodyCache()
 	{
 		body3D_ = nullptr;
@@ -519,6 +559,7 @@ namespace BME
 		spineLow_ = {};
 		spineHigh_ = {};
 		hiddenAttachments_.clear();
+		hiddenSubtree_.clear();
 		fp3D_ = nullptr;
 	}
 
@@ -539,6 +580,12 @@ namespace BME
 			restoreNode(spineLow_);
 			restoreNode(spineHigh_);
 			for (const auto& [node, scale] : hiddenAttachments_) {
+				if (node) {
+					node->local.scale = scale;
+					node->GetFlags().reset(RE::NiAVObject::Flag::kHidden);
+				}
+			}
+			for (const auto& [node, scale] : hiddenSubtree_) {
 				if (node) {
 					node->local.scale = scale;
 					node->GetFlags().reset(RE::NiAVObject::Flag::kHidden);
@@ -585,15 +632,29 @@ namespace BME
 			}
 		};
 
-		cacheNode(head_, kHeadNames, ArrayCount(kHeadNames));
+		if (!head_.searched) {
+			head_.searched = true;
+			head_.node = FindHeadNode(a_body);
+			if (head_.node) {
+				head_.originalScale = head_.node->local.scale;
+				if (settings_.debugLog) {
+					SKSE::log::info("[BeMyEyes] head node resolved: '{}'", head_.node->name.c_str());
+				}
+			}
+		}
 		cacheNode(leftArm_, kLeftArmNames, ArrayCount(kLeftArmNames));
 		cacheNode(rightArm_, kRightArmNames, ArrayCount(kRightArmNames));
 		cacheNode(spineLow_, kSpineLowNames, ArrayCount(kSpineLowNames));
 		cacheNode(spineHigh_, kSpineHighNames, ArrayCount(kSpineHighNames));
+		DumpBodyNodesOnce(a_body);
 
 		if (settings_.showBody) {
 			a_body->GetFlags().reset(RE::NiAVObject::Flag::kHidden);
-			hideNode(head_, settings_.hideHead);
+			// Hide the entire head subtree (skull, hair, ears, helmets, face jewelry).
+			// This is what keeps the camera from ever seeing inside the head mesh.
+			if (settings_.hideHead) {
+				HideSubtree(head_.node);
+			}
 			hideNode(leftArm_, settings_.hideThirdPersonArms);
 			hideNode(rightArm_, settings_.hideThirdPersonArms);
 
@@ -672,6 +733,7 @@ namespace BME
 	                                                     const RE::NiMatrix3& a_viewRot,
 	                                                     float& a_pushOut) const
 	{
+		(void)a_viewRot;
 		a_pushOut = 0.0f;
 		if (!settings_.bodyCollision || !head_.node || !a_body) {
 			return a_cam;
@@ -681,16 +743,18 @@ namespace BME
 		const float margin = settings_.bodyCollisionMargin * scale;
 		RE::NiPoint3 out = a_cam;
 
-		// 1) Torso/neck capsule.
+		// 1) Torso capsule (top kept below the neck so the eye is never displaced).
 		if (spineLow_.node && spineHigh_.node) {
-			out = PushOutOfCapsule(out, spineLow_.node->world.translate, spineHigh_.node->world.translate,
+			const RE::NiPoint3 top = spineHigh_.node->world.translate - RE::NiPoint3{ 0.0f, 0.0f, 8.0f * scale };
+			out = PushOutOfCapsule(out, spineLow_.node->world.translate, top,
 			                       settings_.torsoRadius * scale + margin);
 		}
 
-		// 2) Head skull ellipsoid (local axes follow the head node).
+		// 2) Head shell: the skull sits behind the eye; only push if the camera is
+		//    actually inside this volume (e.g. during a transition or odd animation).
 		const auto& headRot = head_.node->world.rotate;
 		const RE::NiPoint3 skullCenter = head_.node->world.translate +
-			(headRot * RE::NiPoint3{ 0.0f, 2.0f * scale, 10.0f * scale });
+			(headRot * RE::NiPoint3{ 0.0f, -6.0f * scale, 10.0f * scale });
 		const RE::NiPoint3 radii{
 			(settings_.headRadiusSide + settings_.bodyCollisionMargin) * scale,
 			(settings_.headRadiusForward + settings_.bodyCollisionMargin) * scale,
@@ -698,23 +762,7 @@ namespace BME
 		};
 		out = PushOutOfEllipsoid(out, skullCenter, headRot, radii);
 
-		// 3) Front-of-face clearance: the eye is on the front surface of the skull,
-		//    never inside it. Exit deterministically along horizontal view forward.
-		RE::NiPoint3 forward{ a_viewRot.entry[1][0], a_viewRot.entry[1][1], 0.0f };
-		if (forward.Unitize() < 1e-4f) {
-			forward = headRot * RE::NiPoint3{ 0.0f, 1.0f, 0.0f };
-			forward.z = 0.0f;
-			forward.Unitize();
-		}
-		const RE::NiPoint3 eyeWorld = head_.node->world.translate +
-			(headRot * RE::NiPoint3{ 0.0f, 6.0f * scale, 10.0f * scale });
-		const float d = (out - eyeWorld).Dot(forward);
-		if (d < margin) {
-			out += forward * (margin - d);
-		}
-
-		// If vanilla already pulled the camera back for a world collision, reduce our
-		// forward push so we don't push the camera through a nearby wall.
+		// Cap total displacement so a nearby wall is never punched through.
 		RE::NiPoint3 delta = out - a_cam;
 		float dist = delta.Length();
 		if (dist > settings_.maxCollisionPush) {

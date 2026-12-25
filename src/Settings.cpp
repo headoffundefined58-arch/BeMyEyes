@@ -101,9 +101,6 @@ namespace BME
 				else if (a_key == "fswimeyeratio") { s.swimEyeRatio = ToFloat(a_val, s.swimEyeRatio, 0.2f, 1.2f); }
 				else if (a_key == "fsiteyeratio") { s.sitEyeRatio = ToFloat(a_val, s.sitEyeRatio, 0.2f, 1.2f); }
 				else if (a_key == "fjumpeyeoffset") { s.jumpEyeOffset = ToFloat(a_val, s.jumpEyeOffset, -64.0f, 128.0f); }
-				else if (a_key == "fpositionsmooth") { s.positionSmooth = ToFloat(a_val, s.positionSmooth, 0.1f, 120.0f); }
-				else if (a_key == "fjumpsmooth") { s.jumpSmooth = ToFloat(a_val, s.jumpSmooth, 0.1f, 120.0f); }
-				else if (a_key == "frotsmooth") { s.rotSmooth = ToFloat(a_val, s.rotSmooth, 0.1f, 120.0f); }
 				else if (a_key == "feyeheightmin") { s.eyeHeightMin = ToFloat(a_val, s.eyeHeightMin, 1.0f, 500.0f); }
 				else if (a_key == "feyeheightmax") { s.eyeHeightMax = ToFloat(a_val, s.eyeHeightMax, 1.0f, 1000.0f); }
 				else if (a_key == "busearacefov") { s.useRaceFOV = ToBool(a_val, s.useRaceFOV); }
