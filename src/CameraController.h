@@ -43,7 +43,8 @@ namespace BME
 		void            ResetBodyCache();
 		RE::NiAVObject* FindInBody(RE::NiNode* a_body, const char* const* a_candidates, std::size_t a_count) const;
 		RE::NiPoint3    ResolveBodyCollision(RE::PlayerCharacter* a_player, RE::NiNode* a_body,
-		                                     const RE::NiPoint3& a_cam, float& a_pushOut) const;
+		                                     const RE::NiPoint3& a_cam, const RE::NiMatrix3& a_viewRot,
+		                                     float& a_pushOut) const;
 		float           ComputeDarkness(RE::PlayerCharacter* a_player) const;
 		bool            ComputeRotation(RE::FirstPersonState* a_state, RE::PlayerCharacter* a_player,
 		                                RE::NiQuaternion& a_out) const;

@@ -612,17 +612,27 @@ namespace BME
 				};
 				const auto& biped = a_player->GetBiped(false);
 				if (biped) {
+					std::vector<RE::NiAVObject*> active;
 					for (auto slot : kHeadSlots) {
 						auto* part = biped->objects[slot].partClone.get();
 						if (!part) {
 							continue;
 						}
+						active.push_back(part);
 						if (hiddenAttachments_.find(part) == hiddenAttachments_.end()) {
 							hiddenAttachments_.emplace(part, part->local.scale);
 						}
 						part->GetFlags().set(RE::NiAVObject::Flag::kHidden);
 						if (part->local.scale > 0.0015f) {
 							part->local.scale = 0.001f;
+						}
+					}
+					// Drop stale pointers for unequipped parts (their NiAVObject may be freed).
+					for (auto it = hiddenAttachments_.begin(); it != hiddenAttachments_.end();) {
+						if (std::find(active.begin(), active.end(), it->first) == active.end()) {
+							it = hiddenAttachments_.erase(it);
+						} else {
+							++it;
 						}
 					}
 				}
