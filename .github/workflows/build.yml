@@ -109,7 +109,7 @@ jobs:
         shell: pwsh
         run: |
           if (Test-Path "BeMyEyes-SE-AE.zip") { Remove-Item "BeMyEyes-SE-AE.zip" -Force }
-          Compress-Archive -Path "$env:DIST/*" -DestinationPath "BeMyEyes-SE-AE.zip" -Recurse
+          Compress-Archive -Path "$env:DIST/*" -DestinationPath "BeMyEyes-SE-AE.zip" -Force
 
       - name: Publish to bemeyes-latest release
         if: success() && github.event_name != 'pull_request'
