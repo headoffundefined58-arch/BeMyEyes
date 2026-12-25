@@ -20,6 +20,7 @@ env:
   # Verified against the target machine's versionlib-1-6-1170-0.bin ID set.
   CLIB_REF: v3.6.0
   VCPKG_TRIPLET: x64-windows-static-md
+  PYTHONIOENCODING: utf-8
 
 jobs:
   build:
